@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -9,11 +10,12 @@ class ApiConfig {
   /// Production cloud backend deployed on Render
   static const cloudUrl = 'https://stora-app-4hpz.onrender.com/api';
 
-  /// Primary Wi-Fi LAN IP of host machine (192.168.254.105)
-  static const lanUrl = 'http://192.168.254.105:8000/api';
+  /// Primary Wi-Fi LAN IP of host machine (192.168.254.103 / 105)
+  static const lanUrl = 'http://192.168.254.103:8000/api';
 
-  /// Secondary Wi-Fi LAN IP fallback
-  static const altLanUrl = 'http://192.168.254.107:8000/api';
+  /// Secondary Wi-Fi LAN IP fallbacks
+  static const altLanUrl = 'http://192.168.254.105:8000/api';
+  static const altLanUrl2 = 'http://192.168.254.107:8000/api';
 
   static String? _customUrl;
 
@@ -80,6 +82,7 @@ class ApiConfig {
       add('http://10.0.2.2:8000/api'); // Android Emulator default
       add(lanUrl); // Wi-Fi LAN IP
       add(altLanUrl);
+      add(altLanUrl2);
       add(hotspotUrl);
       add('http://localhost:8000/api');
     } else {
@@ -87,6 +90,7 @@ class ApiConfig {
       add('http://localhost:8000/api');
       add(lanUrl);
       add(altLanUrl);
+      add(altLanUrl2);
       add(hotspotUrl);
     }
     return urls;
@@ -95,8 +99,13 @@ class ApiConfig {
 
   /// Probes candidate hosts in parallel and selects the highest-priority reachable host.
   /// Returns `true` if a reachable host was found, `false` otherwise.
-  static Future<bool> resolve() async {
-    final candidateList = List<String>.from(candidates);
+  static Future<bool> resolve({Set<String> excludeUrls = const {}}) async {
+    final candidateList = List<String>.from(candidates)
+        .where((u) => !excludeUrls.contains(u))
+        .toList();
+    if (candidateList.isEmpty) {
+      return false;
+    }
     debugPrint('ApiConfig: resolving across candidates: $candidateList');
 
     // Probe all candidates concurrently with a fast timeout
@@ -116,7 +125,9 @@ class ApiConfig {
       }
     }
 
-    baseUrl = _customUrl ?? candidateList.first;
+    if (excludeUrls.isEmpty) {
+      baseUrl = _customUrl ?? candidateList.first;
+    }
     debugPrint('ApiConfig fallback baseUrl: $baseUrl (server not answering)');
     return false;
   }
@@ -124,22 +135,18 @@ class ApiConfig {
   static Future<bool> _reachable(String base) async {
     try {
       final cleanBase = base.endsWith('/') ? base.substring(0, base.length - 1) : base;
-
-      // 1. Probe dedicated health check endpoint first
-      try {
-        final healthUri = Uri.parse('$cleanBase/health/');
-        final res = await http
-            .get(healthUri, headers: const {'Accept': 'application/json'})
-            .timeout(const Duration(milliseconds: 3000));
-        if (res.statusCode < 500) return true;
-      } catch (_) {}
-
-      // 2. Fallback to base root
-      final baseUri = Uri.parse('$cleanBase/');
+      final healthUri = Uri.parse('$cleanBase/health/');
       final res = await http
-          .get(baseUri, headers: const {'Accept': 'application/json'})
-          .timeout(const Duration(milliseconds: 2500));
-      return res.statusCode < 500;
+          .get(healthUri, headers: const {'Accept': 'application/json'})
+          .timeout(const Duration(milliseconds: 3000));
+      if (res.statusCode != 200) return false;
+      final decoded = jsonDecode(res.body);
+      if (decoded is Map<String, dynamic>) {
+        if (decoded['status'] == 'ok' && decoded['database'] != 'unavailable') {
+          return true;
+        }
+      }
+      return false;
     } catch (_) {
       return false;
     }

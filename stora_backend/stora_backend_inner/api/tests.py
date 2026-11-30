@@ -2016,6 +2016,39 @@ class AdminNotificationsAndBlockedUserTests(APITestCase):
         self.assertEqual(res6.status_code, 400)
 
 
+class DatabaseResilienceAndHealthTests(APITestCase):
+    def test_health_check_returns_200_when_db_ok(self):
+        res = self.client.get("/api/health/")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.data["status"], "ok")
+        self.assertEqual(res.data["database"], "ok")
+
+    def test_health_check_returns_503_when_db_unavailable(self):
+        from unittest.mock import patch
+        from django.db import OperationalError
+
+        with patch("api.views.connection.ensure_connection", side_effect=OperationalError("tenant/user not found")):
+            res = self.client.get("/api/health/")
+        self.assertEqual(res.status_code, 503)
+        self.assertEqual(res.data["status"], "error")
+        self.assertEqual(res.data["database"], "unavailable")
+
+    def test_login_returns_structured_503_when_db_unavailable(self):
+        from unittest.mock import patch
+        from django.db import OperationalError
+
+        with patch("api.serializers.User.objects.filter", side_effect=OperationalError("tenant/user not found")):
+            res = self.client.post(
+                "/api/auth/login/",
+                {"email": "user@example.com", "password": "Password123!"},
+                format="json",
+            )
+        self.assertEqual(res.status_code, 503)
+        self.assertEqual(res.data["error"], "Database Unavailable")
+        self.assertIn("database", res.data["detail"].lower())
+
+
+
 
 
 

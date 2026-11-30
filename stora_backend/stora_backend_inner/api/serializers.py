@@ -195,9 +195,8 @@ class LoginSerializer(serializers.Serializer):
         password = attrs["password"]
         app_role = (attrs.get("app_role") or "").strip().lower()
 
-        try:
-            user = User.objects.get(email__iexact=email)
-        except User.DoesNotExist:
+        user = User.objects.filter(email__iexact=email).order_by("-is_active", "-id").first()
+        if user is None:
             raise serializers.ValidationError("Invalid email or password.")
 
         if getattr(user, "is_blocked", False) or not user.is_active:

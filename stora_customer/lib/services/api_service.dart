@@ -74,7 +74,14 @@ class CustomerApiService {
         decoded = jsonDecode(body);
       }
       if (decoded is Map) {
-        if (decoded.containsKey('detail')) return decoded['detail'].toString();
+        final detail = decoded['detail']?.toString();
+        if (statusCode >= 500 &&
+            detail != null &&
+            (detail.toLowerCase().contains('unexpected server condition') ||
+                detail.toLowerCase().contains('database'))) {
+          return 'Server error ($statusCode): Backend database is unavailable. Please restore the cloud database or start a local server.';
+        }
+        if (detail != null && detail.isNotEmpty) return detail;
         if (decoded.containsKey('error')) return decoded['error'].toString();
         if (decoded.containsKey('non_field_errors')) {
           final errs = decoded['non_field_errors'];
@@ -190,6 +197,19 @@ class CustomerApiService {
     } catch (e) {
       if (e is ApiException) rethrow;
       throw ApiException('Network error: $e');
+    }
+
+    if (response.statusCode >= 500) {
+      final previousBase = baseUrl;
+      final foundFallback = await ApiConfig.resolve(excludeUrls: {previousBase});
+      if (foundFallback && baseUrl != previousBase) {
+        try {
+          final path = uri.path.replaceFirst(RegExp(r'^/api'), '');
+          final retryUri = _uri(path, uri.queryParameters.isEmpty ? null : uri.queryParameters);
+          debugPrint('CustomerApiService: Server $previousBase returned ${response.statusCode}, retrying on $baseUrl');
+          response = await _executeRequest(method, retryUri, reqHeaders, encoded, timeout);
+        } catch (_) {}
+      }
     }
 
     if (response.statusCode == 401 && retryOn401 && accessToken != null) {

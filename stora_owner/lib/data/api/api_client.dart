@@ -75,7 +75,16 @@ class ApiClient {
 
   String _flattenError(dynamic decoded, int status) {
     if (decoded is Map<String, dynamic>) {
-      if (decoded['detail'] is String) return decoded['detail'] as String;
+      final detail = decoded['detail'];
+      if (detail is String) {
+        final lower = detail.toLowerCase();
+        if (status >= 500 &&
+            (lower.contains('unexpected server condition') ||
+                lower.contains('database'))) {
+          return 'Server error ($status): Backend database is unavailable. Please restore the cloud database or start a local server.';
+        }
+        return detail;
+      }
       final parts = <String>[];
       decoded.forEach((key, value) {
         if (value is List) {
@@ -175,6 +184,15 @@ class ApiClient {
         response = await _dispatch(method, _uri(path), await _headers(auth: auth), encoded);
       } else {
         rethrow;
+      }
+    }
+    if (response.statusCode >= 500) {
+      final currentBase = ApiConfig.baseUrl;
+      final foundFallback = await ApiConfig.resolve(excludeUrls: {currentBase});
+      if (foundFallback && ApiConfig.baseUrl != currentBase) {
+        try {
+          response = await _dispatch(method, _uri(path), await _headers(auth: auth), encoded);
+        } catch (_) {}
       }
     }
     if (auth && response.statusCode == 401 && await _refreshAccessToken()) {

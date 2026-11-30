@@ -1,6 +1,6 @@
 from decimal import Decimal
 import logging
-from django.db import transaction
+from django.db import connection, transaction
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action, api_view, parser_classes, permission_classes
 from rest_framework.exceptions import PermissionDenied
@@ -226,7 +226,38 @@ def dispatch_email_async(func, *args, **kwargs):
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def health_check(request):
-    data = {"status": "ok", "message": "Stora backend is reachable"}
+    db_ok = True
+    db_error = None
+    try:
+        connection.ensure_connection()
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+            cursor.fetchone()
+    except Exception as exc:
+        import re
+        db_ok = False
+        raw_err = f"{type(exc).__name__}: {exc}"
+        db_error = re.sub(r"://[^@\s]+@", "://***@", raw_err)
+        logger.error("Health check database probe failed: %s", exc)
+
+    data = {
+        "status": "ok" if db_ok else "error",
+        "database": "ok" if db_ok else "unavailable",
+        "message": "Stora backend is reachable" if db_ok else "Stora backend is reachable, but the database is unavailable.",
+    }
+    if not db_ok:
+        data["detail"] = "Database connection failed. Please check DATABASE_URL / PostgreSQL status."
+        if django_settings.DEBUG or request.GET.get("diag") == "1":
+            db_cfg = django_settings.DATABASES.get("default", {})
+            data["db_engine"] = db_cfg.get("ENGINE", "")
+            data["db_host"] = db_cfg.get("HOST", "")
+            data["db_port"] = str(db_cfg.get("PORT", ""))
+            data["database_error"] = db_error
+    elif request.GET.get("diag") == "1":
+        db_cfg = django_settings.DATABASES.get("default", {})
+        data["db_engine"] = db_cfg.get("ENGINE", "")
+        data["db_host"] = db_cfg.get("HOST", "")
+        data["db_port"] = str(db_cfg.get("PORT", ""))
     if request.GET.get("diag") == "1" or request.GET.get("check_email") or request.GET.get("test_to"):
         import os
         import json
@@ -305,7 +336,10 @@ def health_check(request):
                 diag["test_send_traceback"] = traceback.format_exc()
 
         data["email_diagnostic"] = diag
-    return Response(data)
+    return Response(
+        data,
+        status=status.HTTP_200_OK if db_ok else status.HTTP_503_SERVICE_UNAVAILABLE,
+    )
 
 
 

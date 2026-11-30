@@ -137,13 +137,18 @@ if "test" in sys.argv:
         }
     }
 elif DATABASE_URL and dj_database_url:
+    is_supabase = "supabase" in DATABASE_URL.lower()
+    is_tx_pooler = ":6543" in DATABASE_URL
     DATABASES = {
         "default": dj_database_url.config(
             default=DATABASE_URL,
-            conn_max_age=600,
+            conn_max_age=0 if is_tx_pooler else 600,
             conn_health_checks=True,
+            ssl_require=is_supabase and "sslmode=" not in DATABASE_URL.lower(),
         )
     }
+    if is_tx_pooler:
+        DATABASES["default"]["DISABLE_SERVER_SIDE_CURSORS"] = True
 else:
     DATABASES = {
         "default": {
@@ -168,6 +173,7 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": (
         "rest_framework.permissions.IsAuthenticated",
     ),
+    "EXCEPTION_HANDLER": "api.exceptions.stora_exception_handler",
 }
 
 SIMPLE_JWT = {
